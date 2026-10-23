@@ -30,6 +30,14 @@ class YDisplayLayer
     const ALIGN_CENTER_RIGHT             = 13;
     const ALIGN_BASELINE_RIGHT           = 14;
     const ALIGN_BOTTOM_RIGHT             = 15;
+    const QRMODE_UPCASE_ECCL             = 0;
+    const QRMODE_UPCASE_ECCM             = 1;
+    const QRMODE_UPCASE_ECCQ             = 2;
+    const QRMODE_UPCASE_ECCH             = 3;
+    const QRMODE_BYTES_ECCL              = 4;
+    const QRMODE_BYTES_ECCM              = 5;
+    const QRMODE_BYTES_ECCQ              = 6;
+    const QRMODE_BYTES_ECCH              = 7;
     //--- (end of generated code: YDisplayLayer declaration)
 
     //--- (generated code: YDisplayLayer attributes)
@@ -501,6 +509,59 @@ class YDisplayLayer
         $this->_display->flushLayers();
         $destname = sprintf('layer%d:G,-1@%d,%d',$this->_id,$x,$y);
         return $this->_display->upload($destname,$gifimage);
+    }
+
+    /**
+     * Displays a QR code at the specified position on the layer. You can choose from several
+     * QR code representation modes, depending on the desired content type (restricted alphabet
+     * vs. all characters) and the error correction level (ECC level, which can be Low, Medium,
+     * Quartile, or High). A code with a full character set and a higher error correction level is
+     * larger than a code with a limited character set and a low error correction level. You can
+     * precalculate the size of the QR code before displaying it by calling this function with
+     * a zoom factor of zero.
+     *
+     * @param int $x : the distance in pixels from the left edge of the layer to the left edge of the QR code
+     * @param int $y : the distance in pixels from the top edge of the layer to the top edge of the QR code
+     * @param QRMODE $mode : the QR code encoding mode, selected from the enumeration YDisplayLayer::QRMODE:
+     *         YDisplayLayer::QRMODE_BYTES_ECCH, YDisplayLayer::QRMODE_BYTES_ECCQ,
+     *         YDisplayLayer::QRMODE_BYTES_ECCM, YDisplayLayer::QRMODE_BYTES_ECCL,
+     *         YDisplayLayer::QRMODE_UPCASE_ECCH, YDisplayLayer::QRMODE_UPCASE_ECCQ,
+     *         YDisplayLayer::QRMODE_UPCASE_ECCM, YDisplayLayer::QRMODE_UPCASE_ECCL.
+     * @param int $zoom : the magnification factor, between 0 (not displayed) and 16
+     *         (each point of the QR code is represented by 16x16 pixels on the screen).
+     * @param string $text : the text to encode in the QR code
+     *
+     * @return int  the size of one side of the QR code in pixels if successful.
+     *
+     * On failure, throws an exception or returns a negative error code.
+     * @throws YAPI_Exception on error
+     */
+    public function drawQRCode(int $x, int $y, int $mode, int $zoom, string $text): int
+    {
+        // $content                is a bin;
+        // $contentLen             is a int;
+        // $destname               is a str;
+        // $json                   is a bin;
+        // $qrSize                 is a int;
+        $content = YAPI::Ystr2bin($text);
+        $contentLen = strlen($content);
+        if ($zoom == 0) {
+            // no need to send actual content for computing QR code size
+            $content = '';
+        }
+        $this->_display->flushLayers();
+        $destname = sprintf('layer%d:Q%d*%d,%d@%d,%d',$this->_id,$mode,$zoom,$contentLen,$x,$y);
+        $json = $this->_display->_uploadEx($destname,$content);
+        if (strlen($json) == 0) {
+            $this->_display->_throw(YAPI::IO_ERROR, 'failed to receive size');
+            return YAPI::IO_ERROR;
+        }
+        $qrSize = intVal($this->_display->_json_get_key($json, 'size'));
+        if ($qrSize >= 999) {
+            $this->_display->_throw(YAPI::INVALID_ARGUMENT, 'text is too large');
+            return YAPI::INVALID_ARGUMENT;
+        }
+        return $qrSize;
     }
 
     /**

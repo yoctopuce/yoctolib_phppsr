@@ -997,7 +997,7 @@ class YModule extends YFunction
             $sep = '';
             foreach ($filelist as $ii_1) {
                 $name = $this->_json_get_key($ii_1, 'name');
-                if ((strlen($name) > 0) && !($name == 'startupConf.json')) {
+                if ((strlen($name) > 0) && !($name == 'startupConf.json') && !(substr($name, 0, 1) == '.')) {
                     if (substr($name, strlen($name)-1, 1) == '/') {
                         $file_data = '';
                     } else {

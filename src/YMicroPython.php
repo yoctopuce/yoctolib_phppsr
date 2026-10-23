@@ -14,6 +14,14 @@ class YMicroPython extends YFunction
     const HEAPFRAG_INVALID = YAPI::INVALID_UINT;
     const XHEAPUSAGE_INVALID = YAPI::INVALID_UINT;
     const STACKUSAGE_INVALID = YAPI::INVALID_UINT;
+    const VMSTATE_UNAVAILABLE = 0;
+    const VMSTATE_RESET = 1;
+    const VMSTATE_PENDING = 2;
+    const VMSTATE_RUNNING = 3;
+    const VMSTATE_PAUSED = 4;
+    const VMSTATE_IDLE = 5;
+    const VMSTATE_ERROR = 6;
+    const VMSTATE_INVALID = -1;
     const CURRENTSCRIPT_INVALID = YAPI::INVALID_STRING;
     const STARTUPSCRIPT_INVALID = YAPI::INVALID_STRING;
     const STARTUPDELAY_INVALID = YAPI::INVALID_DOUBLE;
@@ -29,6 +37,7 @@ class YMicroPython extends YFunction
     protected int $_heapFrag = self::HEAPFRAG_INVALID;       // Percent
     protected int $_xheapUsage = self::XHEAPUSAGE_INVALID;     // Percent
     protected int $_stackUsage = self::STACKUSAGE_INVALID;     // Percent
+    protected int $_vmState = self::VMSTATE_INVALID;        // VmState
     protected string $_currentScript = self::CURRENTSCRIPT_INVALID;  // Text
     protected string $_startupScript = self::STARTUPSCRIPT_INVALID;  // Text
     protected float $_startupDelay = self::STARTUPDELAY_INVALID;   // MeasureVal
@@ -70,6 +79,9 @@ class YMicroPython extends YFunction
             return 1;
         case 'stackUsage':
             $this->_stackUsage = intval($val);
+            return 1;
+        case 'vmState':
+            $this->_vmState = intval($val);
             return 1;
         case 'currentScript':
             $this->_currentScript = $val;
@@ -195,6 +207,29 @@ class YMicroPython extends YFunction
             }
         }
         $res = $this->_stackUsage;
+        return $res;
+    }
+
+    /**
+     * Returns the current state of the virtual machine.
+     *
+     * @return int  a value among YMicroPython::VMSTATE_UNAVAILABLE, YMicroPython::VMSTATE_RESET,
+     * YMicroPython::VMSTATE_PENDING, YMicroPython::VMSTATE_RUNNING, YMicroPython::VMSTATE_PAUSED,
+     * YMicroPython::VMSTATE_IDLE and YMicroPython::VMSTATE_ERROR corresponding to the current state of the
+     * virtual machine
+     *
+     * On failure, throws an exception or returns YMicroPython::VMSTATE_INVALID.
+     * @throws YAPI_Exception on error
+     */
+    public function get_vmState(): int
+    {
+        // $res                    is a enumVMSTATE;
+        if ($this->_cacheExpiration <= YAPI::GetTickCount()) {
+            if ($this->load(YAPI::$_yapiContext->GetCacheValidity()) != YAPI::SUCCESS) {
+                return self::VMSTATE_INVALID;
+            }
+        }
+        $res = $this->_vmState;
         return $res;
     }
 
@@ -420,10 +455,83 @@ class YMicroPython extends YFunction
     }
 
     /**
-     * Submit MicroPython code for execution in the interpreter.
+     * Submit a short expression to MicroPython interpreter, and return
+     * the output produced by its evaluation.
+     *
+     * There is no implicit reset of the MicroPython virtual machine
+     * with this function: all global symbols defined by code that
+     * has run since last reset can be accessed freely. But if the
+     * interpreter is not at rest when the function is invoked, the
+     * call will fail.
+     *
+     * Use method reset() if you need to start
+     * from a fresh environment before starting the evaluation.
+     *
+     * The expression is limited to about 120 ASCII characters.
+     * If you need to evaluate more complex code, use the exec()
+     * method to define it as a function, check for exec completion
+     * using get_vmState() and then use eval()
+     * actually run that function and capture its output.
+     *
+     * @param string $pythonExpr : Short Python expression to be evaluated
+     *
+     * @return string  YAPI::SUCCESS if the call succeeds.
+     *
+     * On failure, throws an exception or returns a negative error code.
+     * @throws YAPI_Exception on error
+     */
+    public function eval(string $pythonExpr): string
+    {
+        // $state                  is a str;
+        // $content                is a bin;
+        // $endPos                 is a int;
+        // $lenLen                 is a int;
+        // $lenStr                 is a str;
+        // $res                    is a int;
+        // $url                    is a str;
+        // $contentStr             is a str;
+        // Make sure the VM is ready to handle the evaluation
+
+        $state = substr($this->get_advertisedValue(), 0, 1);
+        if (!(YAPI::Ystrpos('zix',$state) >= 0)) return $this->_throw(YAPI::DEVICE_BUSY,'MicroPython VM is not at rest','');
+        // Retrieve current MicroPython console position (avoid transmitting current content if possible)
+        $content = $this->_download('mpy.txt?pos=2111222333');
+        $endPos = strlen($content) - 1;
+        while (($endPos >= 0) && (ord($content[$endPos]) != 64)) {
+            $endPos = $endPos - 1;
+        }
+        if (!($endPos > 0)) return $this->_throw(YAPI::IO_ERROR,'failed to download MicroPython logs','');
+        $lenLen = strlen($content) - $endPos - 1;
+        $lenStr = YAPI::Yutf2str($content, $endPos + 1, $lenLen);
+        // trigger the evaluation
+        $res = $this->set_command(sprintf('?%s', $pythonExpr));
+        if (!($res == YAPI::SUCCESS)) return $this->_throw($res,'failed to trigger evaluation','');
+        // wait for the evaluation to complete
+        $state = substr($this->get_advertisedValue(), 0, 1);
+        while (YAPI::Ystrpos('ix',$state) < 0) {
+            YAPI::Sleep(50);
+            $state = substr($this->get_advertisedValue(), 0, 1);
+        }
+        // download the logs after the evaluation
+        $url = sprintf('mpy.txt?pos=%s', $lenStr);
+        $content = $this->_download($url);
+        $endPos = strlen($content) - 1;
+        while (($endPos >= 0) && (ord($content[$endPos]) != 64)) {
+            $endPos = $endPos - 1;
+        }
+        if (!($endPos > 0)) return $this->_throw(YAPI::IO_ERROR,'failed to download MicroPython logs','');
+        $contentStr = YAPI::Yutf2str($content, 0, $endPos - 1);
+        return $contentStr;
+    }
+
+    /**
+     * Submit Python code for execution in the MicroPython interpreter.
      * If the MicroPython interpreter is busy, this function will
      * block until it becomes available. The code is then uploaded,
-     * compiled and executed on the fly, without beeing stored on the device filesystem.
+     * compiled unless it is already a MicroPython precompiled file,
+     * and executed on the fly, without beeing stored on the device
+     * filesystem. This method does not wait for the completion
+     * if the code execution.
      *
      * There is no implicit reset of the MicroPython interpreter with
      * this function. Use method reset() if you need to start
@@ -434,20 +542,21 @@ class YMicroPython extends YFunction
      * in particular regarding the libraries that can be used. Please refer to
      * the documentation for more details.
      *
-     * @param string $codeName : name of the code file (used for error reporting only)
-     * @param string $mpyCode : MicroPython code to compile and execute
+     * @param string $codeName : name of the code buffer, with a .py extension
+     *         for source code and a .mpy extension for a precompiled file.
+     * @param string $mpyCode : binary buffer containing MicroPython code to execute
      *
      * @return int  YAPI::SUCCESS if the call succeeds.
      *
      * On failure, throws an exception or returns a negative error code.
      * @throws YAPI_Exception on error
      */
-    public function eval(string $codeName, string $mpyCode): int
+    public function exec(string $codeName, string $mpyCode): int
     {
         // $fullname               is a str;
         // $res                    is a int;
         $fullname = sprintf('mpy:%s', $codeName);
-        $res = $this->_upload($fullname, YAPI::Ystr2bin($mpyCode));
+        $res = $this->_upload($fullname, $mpyCode);
         return $res;
     }
 
@@ -474,6 +583,30 @@ class YMicroPython extends YFunction
             $state = substr($this->get_advertisedValue(), 0, 1);
         }
         return YAPI::SUCCESS;
+    }
+
+    /**
+     * Reset the MicroPython interpreter to its initial state, and start the specified
+     * program, which must have been previously uploaded to the device.
+     *
+     * @param string $codeFileName : filename of the MicroPython code to run
+     *
+     * @return int  YAPI::SUCCESS if the call succeeds.
+     *
+     * On failure, throws an exception or returns a negative error code.
+     * @throws YAPI_Exception on error
+     */
+    public function run(string $codeFileName): int
+    {
+        // $currentScript          is a str;
+
+        $currentScript = $this->get_currentScript();
+        if ($currentScript == $codeFileName) {
+            // set_currentScript does nothing when the script name is unchanged,
+            // so in $this case we need to force a VM reset
+            $this->set_command('Z');
+        }
+        return $this->set_currentScript($codeFileName);
     }
 
     /**
@@ -504,15 +637,13 @@ class YMicroPython extends YFunction
     {
         // $buff                   is a bin;
         // $bufflen                is a int;
-        // $res                    is a str;
 
         $buff = $this->_download('mpy.txt');
         $bufflen = strlen($buff) - 1;
         while (($bufflen > 0) && (ord($buff[$bufflen]) != 64)) {
             $bufflen = $bufflen - 1;
         }
-        $res = substr(YAPI::Ybin2str($buff), 0, $bufflen);
-        return $res;
+        return YAPI::Yutf2str($buff, 0, $bufflen);
     }
 
     /**
@@ -562,11 +693,10 @@ class YMicroPython extends YFunction
         // $url                    is a str;
         // $content                is a bin;
         // $endPos                 is a int;
-        // $contentStr             is a str;
-        $msgArr = [];           // strArr;
-        // $arrLen                 is a int;
+        // $lenLen                 is a int;
         // $lenStr                 is a str;
-        // $arrPos                 is a int;
+        // $msgPos                 is a int;
+        // $msgEnd                 is a int;
         // $logMsg                 is a str;
         // detect possible power cycle of the reader to clear event pointer
         $cbPos = hexdec(substr($cbVal, 1, strlen($cbVal)-1));
@@ -590,14 +720,14 @@ class YMicroPython extends YFunction
         }
 
         $content = $this->_download($url);
-        $contentStr = YAPI::Ybin2str($content);
         // look for new position indicator at end of logs
         $endPos = strlen($content) - 1;
         while (($endPos >= 0) && (ord($content[$endPos]) != 64)) {
             $endPos = $endPos - 1;
         }
-        if (!($endPos > 0)) return $this->_throw(YAPI::IO_ERROR,'fail to download micropython logs',YAPI::IO_ERROR);
-        $lenStr = substr($contentStr, $endPos+1, strlen($contentStr)-($endPos+1));
+        if (!($endPos > 0)) return $this->_throw(YAPI::IO_ERROR,'fail to download MicroPython logs',YAPI::IO_ERROR);
+        $lenLen = strlen($content) - $endPos - 1;
+        $lenStr = YAPI::Yutf2str($content, $endPos + 1, $lenLen);
         // update processed event position pointer
         $this->_logPos = intVal($lenStr);
         if ($this->_isFirstCb) {
@@ -605,28 +735,41 @@ class YMicroPython extends YFunction
             $this->_isFirstCb = false;
             return YAPI::SUCCESS;
         }
-        // now generate callbacks for each complete log line
         $endPos = $endPos - 1;
-        if (!(ord($content[$endPos]) == 10)) return $this->_throw(YAPI::IO_ERROR,'fail to download micropython logs',YAPI::IO_ERROR);
-        $contentStr = substr($contentStr, 0, $endPos);
-        $msgArr = explode(''."\n".'', $contentStr);
-        $arrLen = sizeof($msgArr) - 1;
-        if ($arrLen > 0) {
-            $logMsg = sprintf('%s%s', $this->_prevPartialLog, $msgArr[0]);
+        if (!(ord($content[$endPos]) == 10)) return $this->_throw(YAPI::IO_ERROR,'fail to download MicroPython logs',YAPI::IO_ERROR);
+        if ($endPos == 0) {
+            return YAPI::SUCCESS;
+        }
+        // now generate callbacks for each complete log line
+        $msgPos = 0;
+        $msgEnd = 0;
+        while (($msgEnd < $endPos) && (ord($content[$msgEnd]) != 10)) {
+            $msgEnd = $msgEnd + 1;
+        }
+        $logMsg = YAPI::Yutf2str($content, $msgPos, $msgEnd - $msgPos);
+        $logMsg = sprintf('%s%s', $this->_prevPartialLog, $logMsg);
+        if ($msgEnd < $endPos) {
             if (!is_null($this->_logCallback)) {
                 call_user_func($this->_logCallback, $this, $logMsg);
             }
-            $this->_prevPartialLog = '';
-            $arrPos = 1;
-            while ($arrPos < $arrLen) {
-                $logMsg = $msgArr[$arrPos];
+        } else {
+            $this->_prevPartialLog = $logMsg;
+        }
+        while ($msgEnd < $endPos) {
+            $msgPos = $msgEnd + 1;
+            $msgEnd = $msgPos;
+            while (($msgEnd < $endPos) && (ord($content[$msgEnd]) != 10)) {
+                $msgEnd = $msgEnd + 1;
+            }
+            $logMsg = YAPI::Yutf2str($content, $msgPos, $msgEnd - $msgPos);
+            if ($msgEnd < $endPos) {
                 if (!is_null($this->_logCallback)) {
                     call_user_func($this->_logCallback, $this, $logMsg);
                 }
-                $arrPos = $arrPos + 1;
+            } else {
+                $this->_prevPartialLog = $logMsg;
             }
         }
-        $this->_prevPartialLog = sprintf('%s%s', $this->_prevPartialLog, $msgArr[$arrLen]);
         return YAPI::SUCCESS;
     }
 
@@ -668,6 +811,14 @@ class YMicroPython extends YFunction
     public function stackUsage(): int
 {
     return $this->get_stackUsage();
+}
+
+    /**
+     * @throws YAPI_Exception
+     */
+    public function vmState(): int
+{
+    return $this->get_vmState();
 }
 
     /**

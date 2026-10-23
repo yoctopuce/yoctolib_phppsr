@@ -212,10 +212,14 @@ class YAPI
         return $res;
     }
 
-
     public static function Ybin2str(string $bin): string
     {
         return iconv(YAPI::DefaultEncoding, 'utf-8', $bin);
+    }
+
+    public static function Yutf2str(string $bin): string
+    {
+        return $bin; // assume internal encoding is already UTF-8
     }
 
     public static function Ystr2bin(string $str): string
@@ -1650,10 +1654,9 @@ class YAPI
         return self::$_yapiContext->GetDeviceListValidity();
     }
     /**
-     * Returns the path to the dynamic YAPI library. This function is useful for debugging problems loading the
-     * dynamic library YAPI:: This function is supported by the C#, Python and VB languages. The other
-     * libraries return an
-     * empty string.
+     * Returns the path to the dynamic YAPI library. This function is useful for debugging
+     * problems loading the dynamic library YAPI:: This function is supported by the C#,
+     * Python and VB languages. The other libraries return an empty string.
      *
      * @return string  a string containing the path of the YAPI dynamic library.
      */
@@ -1872,7 +1875,7 @@ class YAPI
      */
     public static function GetAPIVersion(): string
     {
-        return "2.1.16087";
+        return "2.1.16635";
     }
 
     /**

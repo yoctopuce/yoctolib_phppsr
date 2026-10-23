@@ -243,6 +243,19 @@ class YFiles extends YFunction
      */
     public function download(string $pathname): string
     {
+        // $idx                    is a int;
+        // $plen                   is a int;
+        // $res                    is a bin;
+        $plen = strlen($pathname);
+        $idx = 0;
+        while (($idx < $plen) && substr($pathname, $idx, 1) == '/') {
+            $idx = $idx + 1;
+        }
+        if (($idx < $plen) && substr($pathname, $idx, 1) == '.') {
+            $this->_throw(YAPI::INVALID_ARGUMENT, 'Remote file access forbidden');
+            $res = '';
+            return $res;
+        }
         return $this->_download($pathname);
     }
 
@@ -336,6 +349,43 @@ class YFiles extends YFunction
         $res = ((YAPI::_bincrc($meta, 0, 4 * $blkcnt)) ^ intval(0xffffffff));
         $res = (($res & 0x7fffffff) - 2 * (($res >> 1) & 0x40000000));
         return $res;
+    }
+
+    /**
+     * Returns true if the path given as argument meets the requirements
+     * for use on a Yoctopuce device. This method checks for the
+     * maximum file name length, total path length and forbidden
+     * characters.
+     *
+     * @param string $path : a string representing a path
+     *
+     * @return boolean  a boolean
+     */
+    public function isValidPath(string $path): bool
+    {
+        $parts = [];            // strArr;
+        // $pathLen                is a int;
+        // $i                      is a int;
+        // $allowedChars           is a str;
+        $pathLen = strlen($path);
+        if ($pathLen > 250) {
+            return false;
+        }
+        $parts = explode('/', $path);
+        foreach ($parts as $ii_0) {
+            if (strlen($ii_0) > 31) {
+                return false;
+            }
+        }
+        $allowedChars = 'abcdefghijklmnopqrstuvwxyz./ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789_-[]()@';
+        $i = 0;
+        while ($i < $pathLen) {
+            if (YAPI::Ystrpos($allowedChars,substr($path, $i, 1)) < 0) {
+                return false;
+            }
+            $i = $i + 1;
+        }
+        return true;
     }
 
     /**
